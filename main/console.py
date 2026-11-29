@@ -50,8 +50,11 @@ def input_loop(on_line):
                 sys.stdout.write("\n" if text.startswith("/") else CLEAR_LINE)
                 sys.stdout.write(PROMPT)
                 sys.stdout.flush()
-            if on_line(text):
-                return
+            try:
+                if on_line(text):
+                    return
+            except Exception as e:                           # noqa: BLE001
+                say(f"[!] Internal error while running the command: {e!r}")
 
         elif ch in ("\b", "\x7f"):                           # Backspace
             with _screen_lock:

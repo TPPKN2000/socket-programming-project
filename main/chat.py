@@ -7,10 +7,11 @@ thread (`send_text`).
 import socket
 import threading
 
-from . import protocol
-from .config import CONNECT_TIMEOUT, MAX_MSG, settings
+from . import netutil, protocol
+from .config import CONNECT_TIMEOUT, MAX_HISTORY, MAX_MSG, settings
 from .console import say
 from .state import state
+from .threads import spawn
 from .utils import clean
 
 
@@ -26,7 +27,7 @@ class Conn:
 
     def send(self, data):
         with self._send_lock:
-            self.sock.sendall(data)
+            netutil.send_all(self.sock, data)       # loop until every byte is sent
 
     def close(self):
         for fn in (lambda: self.sock.shutdown(socket.SHUT_RDWR),
@@ -35,6 +36,13 @@ class Conn:
                 fn()
             except OSError:
                 pass
+
+
+def _remember(lines, item):
+    """Append to a history/unread list but never let it grow without limit."""
+    lines.append(item)
+    if len(lines) > MAX_HISTORY:
+        del lines[0]
 
 
 # --- registering connections --------------------------------------------------
@@ -71,16 +79,17 @@ def connect(name, info):
     """Open a CHAT connection to a peer. Returns the Conn kept, or None."""
     try:
         s = socket.create_connection((info["ip"], info["port"]), timeout=CONNECT_TIMEOUT)
-        s.sendall(protocol.frame_hi(settings.name, "CHAT"))
-        s.settimeout(None)
+        netutil.send_all(s, protocol.frame_hi(settings.name, "CHAT"))
+        s.settimeout(None)                               # chat may be idle for hours
+        netutil.tune_chat_socket(s)
     except OSError as e:
         say(f"[!] Cannot connect to {name} ({info['ip']}:{info['port']}): {e}. "
-            f"The user may be offline.")
+            f"The user may be offline, or a firewall blocks TCP port {info['port']}.")
         return None
     conn = Conn(s, s.makefile("rb"), name, initiator=settings.name)
     kept = register(conn)
     if kept is conn:
-        threading.Thread(target=chat_receiver, args=(conn,), daemon=True).start()
+        spawn(chat_receiver, conn, name=f"chat-recv-{name}")
     return kept
 
 
@@ -88,10 +97,10 @@ def connect(name, info):
 def _deliver(peer, text):
     text = clean(text)
     with state.lock:
-        state.history[peer].append(f"[{peer}] {text}")
+        _remember(state.history[peer], f"[{peer}] {text}")
         is_current = (state.current_partner == peer)
         if not is_current:
-            state.unread[peer].append(text)
+            _remember(state.unread[peer], text)
             n = len(state.unread[peer])
     if is_current:
         say(f"[{peer}] {text}")
@@ -156,7 +165,7 @@ def send_text(text):
         conn.close()                                     # receiver thread cleans up
         return
     with state.lock:
-        state.history[partner].append(f"[{settings.name}] {text}")
+        _remember(state.history[partner], f"[{settings.name}] {text}")
     say(f"[{settings.name}] {clean(text)}")
 
 

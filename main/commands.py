@@ -65,9 +65,10 @@ def cmd_chat(arg):
 
     with state.lock:
         existing = state.chat_conns.get(name)
-        if state.current_partner == name and existing is not None:
-            say(f"[*] You are already chatting with {name}.")
-            return
+        already = state.current_partner == name and existing is not None
+    if already:                                          # say() only OUTSIDE the lock
+        say(f"[*] You are already chatting with {name}.")
+        return
     if existing is None:
         if chat.connect(name, info) is None:             # error already printed
             return
@@ -76,11 +77,13 @@ def cmd_chat(arg):
         head = f"[*] Switched to {name}"
 
     with state.lock:
-        if name not in state.chat_conns:                 # lost again while switching
-            say(f"[!] Connection with {name} was closed.")
-            return
-        state.current_partner = name
-        pending = state.unread.pop(name, [])
+        alive = name in state.chat_conns
+        if alive:
+            state.current_partner = name
+            pending = state.unread.pop(name, [])
+    if not alive:                                        # lost again while switching
+        say(f"[!] Connection with {name} was closed.")
+        return
     if pending:
         say(f"{head} - {len(pending)} unread:")
         for t in pending:
@@ -90,7 +93,7 @@ def cmd_chat(arg):
 
 
 def cmd_send(arg):
-    path = arg.strip().strip('"').strip("'")
+    path = os.path.expanduser(arg.strip().strip('"').strip("'"))
     if not path:
         say("[!] Usage: /send <file>")
         return
@@ -104,7 +107,8 @@ def cmd_send(arg):
     elif info is None:
         say(f"[!] {partner} is offline - cannot send the file.")
     else:
-        filetransfer.start_send(partner, info["ip"], info["port"], path)
+        filetransfer.start_send(
+            filetransfer.FileJob(partner, info["ip"], info["port"], path))
 
 
 def cmd_leave(_arg):

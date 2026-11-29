@@ -44,7 +44,10 @@ def main():
         tcp_server = server.start()                      # TCP acceptor thread
     except OSError as e:
         sys.exit(f"Cannot listen on TCP port {settings.tcp_port}: {e} (try --port)")
-    discovery.start()                                    # UDP broadcaster + listener
+    try:
+        discovery.start()                                # UDP broadcaster + listener
+    except OSError as e:
+        sys.exit(f"Cannot use UDP port {settings.udp_port}: {e}")
 
     print(f"[*] Listening on TCP port {settings.tcp_port}")
     print(f"[*] Broadcasting presence on UDP port {settings.udp_port} (to {settings.bcast})")

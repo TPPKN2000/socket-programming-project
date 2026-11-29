@@ -15,12 +15,25 @@ def fmt_size(n):
         n /= 1024
 
 
+_WIN_RESERVED = {"CON", "PRN", "AUX", "NUL",
+                 *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+MAX_NAME_BYTES = 200
+
+
 def safe_filename(name):
-    """Keep only a plain file name: no folders, no '|', no odd characters."""
+    """Keep only a plain file name that is valid on BOTH Windows and Linux:
+    no folders, no '|', no <>:"?*, no reserved names (CON, NUL, COM1 ...),
+    no trailing dot/space, not too long."""
     name = os.path.basename(name.replace("\\", "/"))
     name = "".join("_" if (c in '<>:"|?*' or not c.isprintable()) else c for c in name)
-    name = name.strip().strip(".")
-    return name or "file"
+    name = name.strip(" .")
+    stem, ext = os.path.splitext(name)
+    if stem.upper() in _WIN_RESERVED:
+        name = "_" + name
+        stem, ext = os.path.splitext(name)
+    while len((stem + ext).encode("utf-8")) > MAX_NAME_BYTES and stem:
+        stem = stem[:-1]
+    return (stem + ext) or "file"
 
 
 def unique_path(folder, fname):

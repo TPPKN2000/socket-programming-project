@@ -2,53 +2,67 @@
 
 A file goes through its OWN TCP connection (HI|name|FILE| then FILE|... then
 BYE|), so a long transfer never blocks chatting.
+
+Reference: Thread/Demo/ParameterThread/Thread.cpp passes a `MyStruct` to the
+thread as its parameter -> here a `FileJob` object is passed to the sender.
 """
 import os
+import shutil
 import socket
-import threading
+from dataclasses import dataclass
 
-from . import protocol
+from . import netutil, protocol
 from .config import CHUNK, CONNECT_TIMEOUT, FILE_STALL_TIMEOUT, settings
 from .console import say
+from .threads import spawn
 from .utils import fmt_size, safe_filename, unique_path
 
 
+@dataclass
+class FileJob:
+    """Everything a sender thread needs (like MyStruct in Thread.cpp)."""
+    peer: str
+    ip: str
+    port: int
+    path: str
+
+
 # --- sending ----------------------------------------------------------------
-def start_send(peer, ip, port, path):
+def start_send(job):
     """Start a sender thread (returns immediately)."""
-    threading.Thread(target=_send_worker, args=(peer, ip, port, path),
-                     daemon=True).start()
+    spawn(_send_worker, job, name=f"file-send-{job.peer}")
 
 
-def _send_worker(peer, ip, port, path):
-    fname = os.path.basename(path)
+def _send_worker(job):
+    fname = os.path.basename(job.path)
     try:
-        size = os.path.getsize(path)
-        s = socket.create_connection((ip, port), timeout=CONNECT_TIMEOUT)
+        size = os.path.getsize(job.path)
+        s = socket.create_connection((job.ip, job.port), timeout=CONNECT_TIMEOUT)
     except OSError as e:
-        say(f"[!] Cannot send {fname} to {peer}: {e}")
+        say(f"[!] Cannot send {fname} to {job.peer}: {e}")
         return
     try:
-        s.settimeout(FILE_STALL_TIMEOUT)
-        s.sendall(protocol.frame_hi(settings.name, "FILE"))
-        s.sendall(protocol.frame_file_header(fname.replace("|", "_"), size))
-        say(f"[*] Sending {fname} ({fmt_size(size)}) to {peer} ...")
+        s.settimeout(FILE_STALL_TIMEOUT)                 # receiver stalls -> give up
+        netutil.enable_keepalive(s)
+        netutil.send_all(s, protocol.frame_hi(settings.name, "FILE"))
+        netutil.send_all(s, protocol.frame_file_header(fname.replace("|", "_"), size))
+        say(f"[*] Sending {fname} ({fmt_size(size)}) to {job.peer} ...")
         sent, last = 0, -1
-        with open(path, "rb") as fh:
-            while True:
-                chunk = fh.read(CHUNK)
+        with open(job.path, "rb") as fh:
+            while sent < size:                           # send EXACTLY <size> bytes
+                chunk = fh.read(min(CHUNK, size - sent))
                 if not chunk:
-                    break
-                s.sendall(chunk)
+                    raise OSError("file became shorter while sending")
+                netutil.send_all(s, chunk)
                 sent += len(chunk)
                 step = sent * 100 // size // 10 * 10
                 if 0 < step < 100 and step > last:       # report every 10 %
                     last = step
                     say(f"[*] Sending {fname} ... {step}%")
-        s.sendall(protocol.FRAME_BYE)
+        netutil.send_all(s, protocol.FRAME_BYE)
         say(f"[*] Sending {fname} ... 100%  Done.")
     except OSError as e:
-        say(f"[!] Transfer of {fname} to {peer} failed: {e}")
+        say(f"[!] Transfer of {fname} to {job.peer} failed: {e}")
     finally:
         try:
             s.close()
@@ -57,8 +71,9 @@ def _send_worker(peer, ip, port, path):
 
 
 # --- receiving --------------------------------------------------------------
-def file_receiver(sock, f, sender):
-    """Receive loop of one FILE connection (runs in the connection's thread)."""
+def file_receiver(f, sender):
+    """Receive loop of one FILE connection (runs in the connection's thread).
+    The socket itself is closed by server._handle_incoming (finally)."""
     try:
         while True:
             ftype = protocol.read_field(f, allow_eof=True)
@@ -73,16 +88,14 @@ def file_receiver(sock, f, sender):
             _receive_one(f, sender, fname, size)
     except (OSError, ValueError) as e:
         say(f"[!] File transfer from {sender} failed: {e}")
-    finally:
-        try:
-            f.close()
-            sock.close()
-        except OSError:
-            pass
 
 
 def _receive_one(f, sender, fname, size):
     os.makedirs(settings.download_dir, exist_ok=True)
+    free = shutil.disk_usage(settings.download_dir).free
+    if size > free:
+        raise OSError(f"not enough disk space for {fname} "
+                      f"({fmt_size(size)} needed, {fmt_size(free)} free)")
     dest = unique_path(settings.download_dir, fname)
     part = dest + ".part"                                # renamed when complete
     say(f"[*] Receiving {fname} ({fmt_size(size)}) from {sender} ...")
