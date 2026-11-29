@@ -43,6 +43,8 @@ A module only imports from the modules listed above it:
 |---|---|
 | `config.py` | timeouts, sizes, default ports, `settings` (name, ports, bcast, downloads) |
 | `utils.py` | pure helpers: `clean`, `fmt_size`, `safe_filename`, `unique_path` |
+| `netutil.py` | socket helpers hiding Windows/Linux differences: `send_all`, keep-alive, send timeout, local IPs |
+| `threads.py` | `spawn()`: the one place that starts (guarded, daemon) threads |
 | `state.py` | shared data (peers, connections, unread, history, partner, status) + the one lock |
 | `terminal.py` | read one key at a time (Windows `msvcrt` / Linux `termios`) |
 | `console.py` | `say()` (print above the input line, redraw prompt) + keyboard loop |
@@ -106,6 +108,15 @@ Framing: header fields end with `|`; the receiver then reads exactly `<length>` 
 - UDP: capture on the LAN adapter, filter `udp.port == 9999` -> `HELLO|...` packets to 255.255.255.255 every 3 s.
 - TCP handshake: filter `tcp.port == 5000` (or the peer's port), run `/chat` -> SYN, SYN-ACK, ACK, then PSH packets with `HI|...` and `MSG|...`.
 - Single PC: capture on the **loopback** adapter (Npcap Loopback Adapter on Windows).
+
+## Windows <-> Linux notes
+
+- Messages, file names and sizes use UTF-8 and decimal text, so both systems understand each other.
+- File names are made valid for Windows (`a:b?.txt`, `CON.txt`, trailing dots ...) by the receiver.
+- On Windows with VPN / VirtualBox / WSL adapters the broadcast is sent from every adapter; if peers still
+  do not see each other use `--bcast 192.168.x.255` (your subnet).
+- Allow Python in Windows Firewall for BOTH UDP 9999 and the TCP port; on Linux check `ufw status`.
+- See `HUONG_DAN_CHINH_SUA.md` for a map "what to change where" and the list of handled failure cases.
 
 ## Known limitations
 
