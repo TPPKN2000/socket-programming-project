@@ -15,6 +15,7 @@ from .threads import spawn
 
 _send_sock = None
 _local_ips = []                 # cached by the broadcaster thread
+_directed = []                  # e.g. ['192.168.56.255'] (Linux), same cache
 _warned = False                 # "cannot broadcast" is shown once, not every 3 s
 
 
@@ -64,20 +65,36 @@ def send_presence():
     msg = protocol.make_hello(settings.name, settings.tcp_port, status)
 
     sent, error = False, None
-    multi = settings.bcast == DEFAULT_BCAST and len(_local_ips) > 1
-    if multi:
-        for ip in list(_local_ips):
-            try:
-                _send_from_interface(ip, msg)
-                sent = True
-            except OSError as e:
-                error = e
-    else:
+    if settings.bcast != DEFAULT_BCAST:                  # the user chose the address
         try:
             _send_sock.sendto(msg, (settings.bcast, settings.udp_port))
             sent = True
         except OSError as e:
             error = e
+    else:
+        if len(_local_ips) > 1:                          # several adapters (Windows quirk)
+            for ip in list(_local_ips):
+                try:
+                    _send_from_interface(ip, msg)
+                    sent = True
+                except OSError as e:
+                    error = e
+        else:
+            try:
+                _send_sock.sendto(msg, (settings.bcast, settings.udp_port))
+                sent = True
+            except OSError as e:
+                error = e
+        # No route for 255.255.255.255 (VMware host-only, no gateway) or several
+        # networks: also use each interface's own broadcast address.
+        directed = list(_directed)
+        if directed and (not sent or len(directed) > 1):
+            for addr in directed:
+                try:
+                    _send_sock.sendto(msg, (addr, settings.udp_port))
+                    sent = True
+                except OSError as e:
+                    error = e
 
     if sent:
         _warned = False
@@ -88,11 +105,12 @@ def send_presence():
 
 
 def _broadcaster():
-    global _local_ips
+    global _local_ips, _directed
     cycle = 0
     while not state.stop.is_set():
         if cycle % BCAST_REFRESH_CYCLES == 0:            # may be slow -> own thread
             _local_ips = netutil.local_ipv4_addresses()
+            _directed = netutil.interface_broadcasts()
         cycle += 1
         send_presence()
         state.stop.wait(BROADCAST_INTERVAL)
@@ -118,7 +136,7 @@ def _handle_hello(data, addr):
         if old is None and len(state.peers) >= MAX_PEERS:
             return                                       # flooding protection
         state.peers[name] = {"ip": addr[0], "port": port, "status": status,
-                             "last_seen": time.time()}
+                             "last_seen": time.monotonic()}
     if old is None:
         say(f"[*] {name} is now online ({addr[0]}, {status})")
     elif old["status"] != status:
@@ -126,7 +144,7 @@ def _handle_hello(data, addr):
 
 
 def _expire_peers():
-    now = time.time()
+    now = time.monotonic()
     gone = []
     with state.lock:
         for name, p in list(state.peers.items()):
