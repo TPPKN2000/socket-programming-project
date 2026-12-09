@@ -40,18 +40,22 @@ def main():
     except (AttributeError, OSError):
         pass
 
+    if not sys.stdin.isatty():
+        sys.exit("lanchat needs an interactive terminal (stdin is not a TTY). "
+                 "Run it in a terminal window, not through a pipe or an IDE 'Run' button.")
+
     try:
         tcp_server = server.start()                      # TCP acceptor thread
     except OSError as e:
         sys.exit(f"Cannot listen on TCP port {settings.tcp_port}: {e} (try --port)")
+    print(f"[*] Listening on TCP port {settings.tcp_port}")
+    print(f"[*] Broadcasting presence on UDP port {settings.udp_port} (to {settings.bcast})")
+    print("[*] Type /help for commands.")
+
     try:
         discovery.start()                                # UDP broadcaster + listener
     except OSError as e:
         sys.exit(f"Cannot use UDP port {settings.udp_port}: {e}")
-
-    print(f"[*] Listening on TCP port {settings.tcp_port}")
-    print(f"[*] Broadcasting presence on UDP port {settings.udp_port} (to {settings.bcast})")
-    print("[*] Type /help for commands.")
 
     old_tty = terminal.setup_terminal()
     console.show_prompt()
