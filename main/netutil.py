@@ -6,6 +6,7 @@ program keeps working (without that protection).
 import os
 import socket
 import struct
+import sys
 
 from .config import (KEEPALIVE_COUNT, KEEPALIVE_IDLE, KEEPALIVE_INTERVAL,
                      SEND_TIMEOUT)
@@ -97,3 +98,43 @@ def local_ipv4_addresses():
     except OSError:
         pass
     return sorted(ip for ip in ips if not ip.startswith("127."))
+
+
+def interface_broadcasts():
+    """Directed broadcast address of every IPv4 interface, e.g. 192.168.56.255
+    (= address | ~netmask, computed from the interface's IP and netmask).
+
+    Needed when 255.255.255.255 has no route (Linux with NO default gateway,
+    e.g. a VMware host-only network: send() fails with 'Network is unreachable').
+    Linux only (ioctl); returns [] on Windows/macOS."""
+    if not sys.platform.startswith("linux"):
+        return []
+    try:
+        import fcntl
+    except ImportError:
+        return []
+    SIOCGIFADDR, SIOCGIFNETMASK = 0x8915, 0x891B
+    found = set()
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+
+    def query(request, ifname):
+        req = struct.pack("256s", ifname.encode()[:15])
+        res = fcntl.ioctl(s.fileno(), request, req)
+        return struct.unpack("!I", res[20:24])[0]
+
+    try:
+        for _, ifname in socket.if_nameindex():
+            if ifname == "lo":
+                continue
+            try:
+                addr, mask = query(SIOCGIFADDR, ifname), query(SIOCGIFNETMASK, ifname)
+            except OSError:                       # interface without an IPv4 address
+                continue
+            bcast = addr | (~mask & 0xFFFFFFFF)
+            if addr and mask != 0xFFFFFFFF and bcast != addr:
+                found.add(socket.inet_ntoa(struct.pack("!I", bcast)))
+    except OSError:
+        pass
+    finally:
+        s.close()
+    return sorted(found)
