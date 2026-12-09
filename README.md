@@ -54,6 +54,7 @@ A module only imports from the modules listed above it:
 | `filetransfer.py` | file sender thread, file receiver (`.part` file, deleted on error) |
 | `server.py` | TCP acceptor: reads `HI|name|kind|` and dispatches to chat / file receiver |
 | `commands.py` | `/list /chat /send /leave /status /help /quit` |
+| `diag.py` | network self-test (`python -m <pkg>.diag info / udp-send / udp-listen / tcp-connect / tcp-listen`) |
 | `app.py` | argument parsing, start threads, main loop, clean shutdown |
 
 ## Architecture
