@@ -18,6 +18,16 @@ from . import netutil
 from .config import DEFAULT_TCP_PORT, DEFAULT_UDP_PORT
 
 
+def _directed():
+    """Directed broadcasts; tolerate an outdated netutil.py instead of crashing."""
+    fn = getattr(netutil, "interface_broadcasts", None)
+    if fn is None:
+        print("WARNING: netutil.py is an OLD version (no interface_broadcasts). "
+              "Copy the newest netutil.py, discovery.py and app.py.")
+        return []
+    return fn()
+
+
 def _udp(bind_to=None):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -37,7 +47,7 @@ def info():
     print(f"Python  : {sys.version.split()[0]}")
     print(f"Hostname: {socket.gethostname()}")
     print(f"Local IPv4 (non-loopback): {netutil.local_ipv4_addresses() or 'none found'}")
-    print(f"Directed broadcasts (Linux only): {netutil.interface_broadcasts() or '-'}")
+    print(f"Directed broadcasts (Linux only): {_directed() or '-'}")
     for label, make in (("UDP %d" % DEFAULT_UDP_PORT, lambda: _udp(("", DEFAULT_UDP_PORT))),
                         ("TCP %d" % DEFAULT_TCP_PORT, _tcp_listener)):
         try:
@@ -89,7 +99,7 @@ def udp_send():
     ips = netutil.local_ipv4_addresses()
     plan = [("limited 255.255.255.255 (OS picks the adapter)", None, "255.255.255.255")]
     plan += [(f"limited 255.255.255.255 via {ip}", ip, "255.255.255.255") for ip in ips]
-    plan += [(f"directed {b}", None, b) for b in netutil.interface_broadcasts()]
+    plan += [(f"directed {b}", None, b) for b in _directed()]
     for ip in ips:                          # guess a /24 (Windows has no easy netmask API)
         guess = ip.rsplit(".", 1)[0] + ".255"
         plan.append((f"guess /24 {guess} via {ip}", ip, guess))
